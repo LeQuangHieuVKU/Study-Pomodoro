@@ -1,6 +1,11 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import type { SessionMode, TimerStatus } from '../types';
 import { Flame, Coffee, Eye } from 'lucide-react';
+import {
+  getRemainingRatio,
+  getRingStartRotation,
+  getRingStrokeState,
+} from '../utils/timerRing';
 
 // Defer 3D Three.js particle orb so initial SVG timer ring paints instantly without WebGL overhead
 const Focus3DOrb = React.lazy(() => import('./Focus3DOrb').then(m => ({ default: m.Focus3DOrb })));
@@ -10,6 +15,8 @@ interface TimerDisplayProps {
   status: TimerStatus;
   cycleCount?: number;
   progress: number;
+  timeLeft?: number;
+  totalSeconds?: number;
   formattedTime: string;
   isAwake: boolean;
   accentColor?: string;
@@ -21,19 +28,121 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = ({
   status,
   cycleCount = 0,
   progress,
+  timeLeft,
+  totalSeconds,
   formattedTime,
   isAwake,
   accentColor = '#6366F1',
   t,
 }) => {
-  // SVG Ring calculations
+  // SVG Ring geometry
   const size = 300;
-  const strokeWidth = 10;
+  const strokeWidth = 9;
   const center = size / 2;
-  const radius = center - strokeWidth * 2;
+  const radius = center - 20;
   const circumference = 2 * Math.PI * radius;
-  // Progress goes from 0 (full circle remaining) to 1 (all done)
-  const strokeDashoffset = circumference - (1 - progress) * circumference;
+  const ringStartRotation = getRingStartRotation(circumference, strokeWidth);
+
+  const effectiveTotal = totalSeconds !== undefined ? totalSeconds : 1;
+  const effectiveRemaining =
+    timeLeft !== undefined && totalSeconds !== undefined
+      ? timeLeft
+      : Math.max(0, Math.min(1, 1 - progress));
+  const discreteRemainingRatio = getRemainingRatio(effectiveRemaining, effectiveTotal);
+
+  const progressCircleRef = useRef<SVGCircleElement | null>(null);
+  const displayedRemainingRef = useRef<number>(effectiveRemaining);
+  const prevMetaRef = useRef({
+    mode,
+    status,
+    timeLeft: effectiveRemaining,
+    totalSeconds: effectiveTotal,
+  });
+
+  // Drive circular progress smoothly from 100% -> 0% via requestAnimationFrame while running,
+  // freeze immediately on pause, and reset to 100% on idle / reset / session switch.
+  useLayoutEffect(() => {
+    const applyRatio = (ratio: number) => {
+      const el = progressCircleRef.current;
+      if (!el) return;
+      const { strokeDashoffset, strokeOpacity } = getRingStrokeState(
+        ratio,
+        circumference,
+        strokeWidth
+      );
+      el.style.strokeDashoffset = `${strokeDashoffset}`;
+      el.style.strokeOpacity = `${strokeOpacity}`;
+    };
+
+    const prev = prevMetaRef.current;
+    const isNewSessionOrReset =
+      status === 'idle' ||
+      mode !== prev.mode ||
+      effectiveTotal !== prev.totalSeconds ||
+      effectiveRemaining > prev.timeLeft;
+
+    prevMetaRef.current = {
+      mode,
+      status,
+      timeLeft: effectiveRemaining,
+      totalSeconds: effectiveTotal,
+    };
+
+    if (status === 'idle') {
+      displayedRemainingRef.current = effectiveRemaining;
+      applyRatio(getRemainingRatio(effectiveRemaining, effectiveTotal));
+      return;
+    }
+
+    if (status === 'paused') {
+      if (isNewSessionOrReset) {
+        displayedRemainingRef.current = effectiveRemaining;
+      } else {
+        const minAllowed = Math.max(0, effectiveRemaining - 1);
+        displayedRemainingRef.current = Math.min(
+          effectiveRemaining,
+          Math.max(minAllowed, displayedRemainingRef.current)
+        );
+      }
+      applyRatio(getRemainingRatio(displayedRemainingRef.current, effectiveTotal));
+      return;
+    }
+
+    // status === 'running'
+    const minTickFloor = Math.max(0, effectiveRemaining - 1);
+    const drifted = Math.abs(displayedRemainingRef.current - effectiveRemaining) > 1.25;
+    const fromRemaining =
+      isNewSessionOrReset || drifted
+        ? effectiveRemaining
+        : Math.min(effectiveRemaining, Math.max(minTickFloor, displayedRemainingRef.current));
+    const toRemaining = minTickFloor;
+
+    displayedRemainingRef.current = fromRemaining;
+    applyRatio(getRemainingRatio(fromRemaining, effectiveTotal));
+
+    if (fromRemaining <= toRemaining) {
+      return;
+    }
+
+    const tickStart = performance.now();
+    let rafId = 0;
+
+    const step = (now: number) => {
+      const elapsedFrac = Math.min(1, Math.max(0, (now - tickStart) / 1000));
+      const currentRemaining = fromRemaining + (toRemaining - fromRemaining) * elapsedFrac;
+      displayedRemainingRef.current = currentRemaining;
+      applyRatio(getRemainingRatio(currentRemaining, effectiveTotal));
+
+      if (elapsedFrac < 1) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [status, effectiveRemaining, effectiveTotal, mode, circumference, strokeWidth]);
 
   const isFocus = mode === 'focus';
   const isLongBreak = mode === 'longBreak';
@@ -52,35 +161,24 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = ({
         </React.Suspense>
       </div>
 
-      {/* SVG Circular Progress Ring */}
+      {/* SVG Circular Progress Ring (drains 100% -> 0% based on remaining / total) */}
       <svg
         className="timer-svg-ring"
         viewBox={`0 0 ${size} ${size}`}
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(discreteRemainingRatio * 100)}
       >
-        <defs>
-          <linearGradient id="focusGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={accentColor} />
-            <stop offset="60%" stopColor={accentColor} />
-            <stop offset="100%" stopColor="#06B6D4" />
-          </linearGradient>
-
-          <linearGradient id="breakGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#34D399" />
-            <stop offset="50%" stopColor="#10B981" />
-            <stop offset="100%" stopColor="#14B8A6" />
-          </linearGradient>
-
-          <linearGradient id="longBreakGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#F59E0B" />
-            <stop offset="50%" stopColor="#10B981" />
-            <stop offset="100%" stopColor="#06B6D4" />
-          </linearGradient>
-
-          <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="6" result="blur" />
-            <feComposite in="SourceGraphic" in2="blur" operator="over" />
-          </filter>
-        </defs>
+        {/* Subtle contrast backing ring for clarity over bright/dark wallpapers */}
+        <circle
+          className="timer-ring-halo"
+          cx={center}
+          cy={center}
+          r={radius}
+          strokeWidth={strokeWidth + 4}
+          fill="none"
+        />
 
         {/* Outer track background */}
         <circle
@@ -92,26 +190,19 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = ({
           fill="none"
         />
 
-        {/* Animated Progress Ring */}
+        {/* Smooth Draining Progress Ring (follows selected accentColor) */}
         <circle
+          ref={progressCircleRef}
           className="timer-ring-progress"
           cx={center}
           cy={center}
           r={radius}
           strokeWidth={strokeWidth}
-          stroke={
-            isFocus
-              ? 'url(#focusGradient)'
-              : isLongBreak
-              ? 'url(#longBreakGradient)'
-              : 'url(#breakGradient)'
-          }
+          stroke={accentColor}
           strokeDasharray={circumference}
-          strokeDashoffset={strokeDashoffset}
           strokeLinecap="round"
           fill="none"
-          transform={`rotate(-90 ${center} ${center})`}
-          filter="url(#glow)"
+          transform={`rotate(${ringStartRotation} ${center} ${center})`}
         />
       </svg>
 

@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Play, Pause, Square, X, GripHorizontal } from 'lucide-react';
 import type { SessionMode, TimerStatus } from '../types';
+import { getRingStartRotation, getRingStrokeState } from '../utils/timerRing';
 
 interface FloatingTimerProps {
   pipWindow: Window | null;
@@ -65,13 +66,18 @@ export const FloatingTimer: React.FC<FloatingTimerProps> = ({
       ? language === 'vi' ? 'Nghỉ dài' : 'Long Break'
       : language === 'vi' ? 'Nghỉ ngắn' : 'Short Break';
 
-  // SVG Ring calculation
+  // SVG Ring calculation (100% -> 0%, consistent with main TimerDisplay)
   const size = 130;
   const strokeWidth = 8;
   const center = size / 2;
   const radius = center - strokeWidth * 2;
   const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (1 - progress) * circumference;
+  const ringStartRotation = getRingStartRotation(circumference, strokeWidth);
+  const { strokeDashoffset, strokeOpacity } = getRingStrokeState(
+    1 - progress,
+    circumference,
+    strokeWidth
+  );
 
   const content = (
     <div className="floating-timer-inner">
@@ -85,7 +91,7 @@ export const FloatingTimer: React.FC<FloatingTimerProps> = ({
             cx={center}
             cy={center}
             r={radius}
-            stroke="rgba(255, 255, 255, 0.12)"
+            stroke="rgba(255, 255, 255, 0.16)"
             strokeWidth={strokeWidth}
             fill="none"
           />
@@ -97,9 +103,18 @@ export const FloatingTimer: React.FC<FloatingTimerProps> = ({
             strokeWidth={strokeWidth}
             strokeDasharray={circumference}
             strokeDashoffset={strokeDashoffset}
+            strokeOpacity={strokeOpacity}
             strokeLinecap="round"
             fill="none"
-            transform={`rotate(-90 ${center} ${center})`}
+            transform={`rotate(${ringStartRotation} ${center} ${center})`}
+            style={{
+              transition:
+                status === 'running'
+                  ? 'stroke-dashoffset 0.95s linear, stroke-opacity 0.2s ease'
+                  : status === 'idle'
+                  ? 'stroke-dashoffset 0.4s ease, stroke-opacity 0.2s ease'
+                  : 'none',
+            }}
           />
         </svg>
 

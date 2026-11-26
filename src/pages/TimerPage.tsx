@@ -448,6 +448,8 @@ export const TimerPage: React.FC<TimerPageProps> = ({
               status={status}
               cycleCount={cycleCount}
               progress={progress}
+              timeLeft={timeLeft}
+              totalSeconds={totalSeconds}
               formattedTime={formattedTime}
               isAwake={isAwake}
               accentColor={settings.accentColor}
@@ -602,6 +604,8 @@ export const TimerPage: React.FC<TimerPageProps> = ({
             settings={settings}
             onUpdateSetting={(key, val) => onUpdateSetting?.(key, val)}
             cycleCount={cycleCount}
+            timerMode={mode}
+            timerStatus={status}
             onResetCycle={resetCycle}
             onResetTimer={resetTimer}
           />

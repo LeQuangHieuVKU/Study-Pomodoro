@@ -42,8 +42,8 @@ export const useTimer = ({ settings, onSessionComplete, t }: UseTimerProps) => {
       ? (settings.longBreakDuration || 15)
       : settings.breakDuration;
 
-  const totalSeconds = currentDurationMinutes * 60;
-  const [timeLeft, setTimeLeft] = useState(totalSeconds);
+  const [sessionTotalSeconds, setSessionTotalSeconds] = useState(currentDurationMinutes * 60);
+  const [timeLeft, setTimeLeft] = useState(currentDurationMinutes * 60);
 
   const { triggerImpact, triggerNotification, triggerVibrate } = useHaptics(settings.hapticsEnabled);
   const { isAwake, activateKeepAwake, deactivateKeepAwake } = useKeepAwake();
@@ -52,10 +52,12 @@ export const useTimer = ({ settings, onSessionComplete, t }: UseTimerProps) => {
   const timerRef = useRef<number | null>(null);
   const handleTimerCompleteRef = useRef<() => void>(() => {});
 
-  // Sync timeLeft when duration setting changes while idle
+  // Sync timeLeft & sessionTotalSeconds when duration setting changes while idle
   useEffect(() => {
     if (status === 'idle') {
-      setTimeLeft(currentDurationMinutes * 60);
+      const nextTotal = currentDurationMinutes * 60;
+      setSessionTotalSeconds(nextTotal);
+      setTimeLeft(nextTotal);
     }
   }, [currentDurationMinutes, status]);
 
@@ -195,8 +197,10 @@ export const useTimer = ({ settings, onSessionComplete, t }: UseTimerProps) => {
         ? (settings.longBreakDuration || 15)
         : settings.breakDuration;
 
+    const nextTotal = nextDuration * 60;
     setMode(nextMode);
-    setTimeLeft(nextDuration * 60);
+    setSessionTotalSeconds(nextTotal);
+    setTimeLeft(nextTotal);
 
     // Auto-start: check specific break or focus auto-start setting
     const isNextBreak = nextMode === 'shortBreak' || nextMode === 'longBreak';
@@ -246,8 +250,10 @@ export const useTimer = ({ settings, onSessionComplete, t }: UseTimerProps) => {
   const resetTimer = useCallback(() => {
     triggerImpact();
     if (settings.soundEnabled) soundManager.playTap();
+    const nextTotal = currentDurationMinutes * 60;
     setStatus('idle');
-    setTimeLeft(currentDurationMinutes * 60);
+    setSessionTotalSeconds(nextTotal);
+    setTimeLeft(nextTotal);
     deactivateKeepAwake();
   }, [triggerImpact, settings.soundEnabled, currentDurationMinutes, deactivateKeepAwake]);
 
@@ -280,7 +286,9 @@ export const useTimer = ({ settings, onSessionComplete, t }: UseTimerProps) => {
         ? (settings.longBreakDuration || 15)
         : settings.breakDuration;
 
-    setTimeLeft(nextMinutes * 60);
+    const nextTotal = nextMinutes * 60;
+    setSessionTotalSeconds(nextTotal);
+    setTimeLeft(nextTotal);
     setCurrentQuote((prev) => getRandomQuote(prev.id));
     deactivateKeepAwake();
   }, [triggerImpact, settings, mode, cycleCount, deactivateKeepAwake]);
@@ -290,7 +298,11 @@ export const useTimer = ({ settings, onSessionComplete, t }: UseTimerProps) => {
     Preferences.set({ key: CYCLE_KEY, value: '0' }).catch(console.error);
   }, []);
 
-  const progress = totalSeconds > 0 ? (totalSeconds - timeLeft) / totalSeconds : 0;
+  const totalSeconds = sessionTotalSeconds;
+  const progress =
+    totalSeconds > 0
+      ? Math.max(0, Math.min(1, (totalSeconds - timeLeft) / totalSeconds))
+      : 0;
 
   // Format MM:SS
   const minutes = Math.floor(timeLeft / 60);

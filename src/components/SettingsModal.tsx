@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   X,
   Check,
@@ -11,7 +11,7 @@ import {
   Minus,
   ChevronDown,
 } from 'lucide-react';
-import type { AppSettings, AppLanguage, NotificationSoundType } from '../types';
+import type { AppSettings, AppLanguage, NotificationSoundType, SessionMode, TimerStatus } from '../types';
 import { soundManager } from '../utils/audioChime';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -21,9 +21,26 @@ export interface SettingsModalProps {
   settings: AppSettings;
   onUpdateSetting: <K extends keyof AppSettings>(key: K, val: AppSettings[K]) => void;
   cycleCount: number;
+  timerMode?: SessionMode;
+  timerStatus?: TimerStatus;
   onResetCycle: () => void;
   onResetTimer?: () => void;
 }
+
+type DurationKey = 'focusDuration' | 'breakDuration' | 'longBreakDuration';
+
+const MODE_TO_DURATION_KEY: Record<SessionMode, DurationKey> = {
+  focus: 'focusDuration',
+  break: 'breakDuration',
+  shortBreak: 'breakDuration',
+  longBreak: 'longBreakDuration',
+};
+
+export const parseDurationInput = (raw: string, min: number, max: number, fallback: number): number => {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return fallback;
+  return Math.min(max, Math.max(min, parseInt(trimmed, 10)));
+};
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
@@ -31,33 +48,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onUpdateSetting,
   cycleCount,
+  timerMode,
+  timerStatus = 'idle',
   onResetCycle,
   onResetTimer,
 }) => {
   const { language, setLanguage } = useLanguage();
   const [resetSuccess, setResetSuccess] = useState(false);
   const [isLangDropdownOpen, setIsLangDropdownOpen] = useState(false);
+  const [editingDuration, setEditingDuration] = useState<DurationKey | null>(null);
+  const [durationDraft, setDurationDraft] = useState('');
+  const cancelEditRef = useRef(false);
 
   if (!isOpen) return null;
+
+  const lockedDurationKey: DurationKey | null =
+    timerStatus !== 'idle' && timerMode ? MODE_TO_DURATION_KEY[timerMode] : null;
 
   const handleLanguageChange = (lang: AppLanguage) => {
     setLanguage(lang);
     onUpdateSetting('language', lang);
   };
 
+  const getDurationValue = (key: DurationKey) =>
+    key === 'longBreakDuration' ? settings.longBreakDuration || 15 : settings[key];
+
   const handleDurationChange = (
-    key: 'focusDuration' | 'breakDuration' | 'longBreakDuration',
+    key: DurationKey,
     delta: number,
     min: number,
     max: number
   ) => {
-    const currentVal =
-      key === 'longBreakDuration'
-        ? settings.longBreakDuration || 15
-        : settings[key];
-    const nextVal = Math.min(max, Math.max(min, currentVal + delta));
+    if (key === lockedDurationKey) return;
+    const nextVal = Math.min(max, Math.max(min, getDurationValue(key) + delta));
     onUpdateSetting(key, nextVal);
   };
+
+  const startDurationEdit = (key: DurationKey) => {
+    if (key === lockedDurationKey) return;
+    cancelEditRef.current = false;
+    setEditingDuration(key);
+    setDurationDraft(String(getDurationValue(key)));
+  };
+
+  const commitDurationEdit = (key: DurationKey, min: number, max: number) => {
+    if (cancelEditRef.current || key === lockedDurationKey) {
+      cancelEditRef.current = false;
+      setEditingDuration(null);
+      return;
+    }
+    const currentVal = getDurationValue(key);
+    const nextVal = parseDurationInput(durationDraft, min, max, currentVal);
+    if (nextVal !== currentVal) {
+      onUpdateSetting(key, nextVal);
+    }
+    setEditingDuration(null);
+  };
+
+  const sessionFields: {
+    key: DurationKey;
+    label: string;
+    step: number;
+    min: number;
+    max: number;
+    ariaName: string;
+  }[] = [
+    {
+      key: 'focusDuration',
+      label: language === 'vi' ? 'Tập trung' : 'Focus',
+      step: 5,
+      min: 1,
+      max: 90,
+      ariaName: 'focus',
+    },
+    {
+      key: 'breakDuration',
+      label: language === 'vi' ? 'Nghỉ ngắn' : 'Short break',
+      step: 1,
+      min: 1,
+      max: 30,
+      ariaName: 'short break',
+    },
+    {
+      key: 'longBreakDuration',
+      label: language === 'vi' ? 'Nghỉ dài' : 'Long break',
+      step: 5,
+      min: 1,
+      max: 60,
+      ariaName: 'long break',
+    },
+  ];
 
   const handleResetCounters = () => {
     onResetCycle();
@@ -184,95 +264,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div className="settings-session-lengths-grid">
-              {/* Focus */}
-              <div className="session-col">
-                <span className="session-col-title">
-                  {language === 'vi' ? 'Tập trung' : 'Focus'}
-                </span>
-                <div className="session-stepper">
-                  <button
-                    type="button"
-                    className="session-stepper-btn"
-                    onClick={() => handleDurationChange('focusDuration', -5, 1, 90)}
-                    disabled={settings.focusDuration <= 1}
-                    aria-label="Decrease focus"
+              {sessionFields.map((field) => {
+                const val = getDurationValue(field.key);
+                const isLocked = field.key === lockedDurationKey;
+                const isEditing = editingDuration === field.key && !isLocked;
+                return (
+                  <div
+                    key={field.key}
+                    className={`session-col ${isLocked ? 'session-col-locked' : ''}`}
+                    title={
+                      isLocked
+                        ? language === 'vi'
+                          ? 'Đang chạy phiên này — dừng (Reset) để chỉnh'
+                          : 'Active session — stop/reset to edit'
+                        : undefined
+                    }
                   >
-                    <Minus size={13} />
-                  </button>
-                  <span className="session-stepper-val">
-                    {settings.focusDuration} {language === 'vi' ? 'phút' : 'min'}
-                  </span>
-                  <button
-                    type="button"
-                    className="session-stepper-btn"
-                    onClick={() => handleDurationChange('focusDuration', 5, 1, 90)}
-                    disabled={settings.focusDuration >= 90}
-                    aria-label="Increase focus"
-                  >
-                    <Plus size={13} />
-                  </button>
-                </div>
-              </div>
+                    <span className="session-col-title">{field.label}</span>
+                    <div className="session-stepper">
+                      <button
+                        type="button"
+                        className="session-stepper-btn"
+                        onClick={() => handleDurationChange(field.key, -field.step, field.min, field.max)}
+                        disabled={isLocked || val <= field.min}
+                        aria-label={`Decrease ${field.ariaName}`}
+                      >
+                        <Minus size={13} />
+                      </button>
 
-              {/* Short break */}
-              <div className="session-col">
-                <span className="session-col-title">
-                  {language === 'vi' ? 'Nghỉ ngắn' : 'Short break'}
-                </span>
-                <div className="session-stepper">
-                  <button
-                    type="button"
-                    className="session-stepper-btn"
-                    onClick={() => handleDurationChange('breakDuration', -1, 1, 30)}
-                    disabled={settings.breakDuration <= 1}
-                    aria-label="Decrease short break"
-                  >
-                    <Minus size={13} />
-                  </button>
-                  <span className="session-stepper-val">
-                    {settings.breakDuration} {language === 'vi' ? 'phút' : 'min'}
-                  </span>
-                  <button
-                    type="button"
-                    className="session-stepper-btn"
-                    onClick={() => handleDurationChange('breakDuration', 1, 1, 30)}
-                    disabled={settings.breakDuration >= 30}
-                    aria-label="Increase short break"
-                  >
-                    <Plus size={13} />
-                  </button>
-                </div>
-              </div>
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={3}
+                          className="session-stepper-input"
+                          value={durationDraft}
+                          autoFocus
+                          aria-label={field.label}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => setDurationDraft(e.target.value.replace(/\D/g, ''))}
+                          onBlur={() => commitDurationEdit(field.key, field.min, field.max)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitDurationEdit(field.key, field.min, field.max);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              cancelEditRef.current = true;
+                              setEditingDuration(null);
+                            }
+                          }}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          className="session-stepper-val"
+                          onClick={() => startDurationEdit(field.key)}
+                          disabled={isLocked}
+                          title={
+                            isLocked
+                              ? language === 'vi'
+                                ? 'Khóa khi phiên đang chạy'
+                                : 'Locked while session is active'
+                              : language === 'vi'
+                              ? 'Bấm để nhập số phút'
+                              : 'Click to type minutes'
+                          }
+                          aria-label={`${field.label}: ${val} ${language === 'vi' ? 'phút' : 'min'}`}
+                        >
+                          {val} {language === 'vi' ? 'phút' : 'min'}
+                        </button>
+                      )}
 
-              {/* Long break */}
-              <div className="session-col">
-                <span className="session-col-title">
-                  {language === 'vi' ? 'Nghỉ dài' : 'Long break'}
-                </span>
-                <div className="session-stepper">
-                  <button
-                    type="button"
-                    className="session-stepper-btn"
-                    onClick={() => handleDurationChange('longBreakDuration', -5, 1, 60)}
-                    disabled={(settings.longBreakDuration || 15) <= 1}
-                    aria-label="Decrease long break"
-                  >
-                    <Minus size={13} />
-                  </button>
-                  <span className="session-stepper-val">
-                    {settings.longBreakDuration || 15} {language === 'vi' ? 'phút' : 'min'}
-                  </span>
-                  <button
-                    type="button"
-                    className="session-stepper-btn"
-                    onClick={() => handleDurationChange('longBreakDuration', 5, 1, 60)}
-                    disabled={(settings.longBreakDuration || 15) >= 60}
-                    aria-label="Increase long break"
-                  >
-                    <Plus size={13} />
-                  </button>
-                </div>
-              </div>
+                      <button
+                        type="button"
+                        className="session-stepper-btn"
+                        onClick={() => handleDurationChange(field.key, field.step, field.min, field.max)}
+                        disabled={isLocked || val >= field.max}
+                        aria-label={`Increase ${field.ariaName}`}
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
