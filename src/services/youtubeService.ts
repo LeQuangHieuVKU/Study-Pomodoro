@@ -4,28 +4,95 @@ export const YOUTUBE_URL_STORAGE_KEY = 'study_pomodoro_yt_url';
 export const YOUTUBE_TITLE_STORAGE_KEY = 'study_pomodoro_yt_title';
 
 export interface YouTubePreset {
+  id: string;
   name: string;
   url: string;
   title: string;
+  channelId?: string;
+  streamQuery?: string;
+  autoResolve?: boolean;
 }
 
 export const YOUTUBE_PRESETS: YouTubePreset[] = [
   {
-    name: 'Lofi Girl Livestream',
-    url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
-    title: 'Lofi Girl - beats to relax/study to',
+    id: 'stream-lofi-girl',
+    name: 'Lofi Girl Radio',
+    url: 'https://www.youtube.com/watch?v=rFZHOHl-L8A',
+    title: 'Lofi Girl – lofi hip hop radio 📚 beats to relax/study to',
+    channelId: 'UCSJ4gkVC6NrvII8umztf0Ow',
+    streamQuery: 'beats to relax/study to',
+    autoResolve: true,
   },
   {
-    name: 'Rain & Coffee Ambience',
-    url: 'https://www.youtube.com/watch?v=lTRiuFIWV54',
-    title: 'Cozy Coffee Shop with Rain Sounds - Relaxing Lofi Ambience',
-  },
-  {
-    name: 'Deep Focus Alpha Waves',
+    id: 'stream-synthwave',
+    name: 'Synthwave Radio',
     url: 'https://www.youtube.com/watch?v=4xDzrJKXOOY',
-    title: 'Deep Focus Music - Binaural Beats & Alpha Waves for Studying',
+    title: 'Lofi Girl – synthwave radio 🌌 beats to chill/game to',
+    channelId: 'UCSJ4gkVC6NrvII8umztf0Ow',
+    streamQuery: 'synthwave radio',
+    autoResolve: true,
+  },
+  {
+    id: 'stream-chillhop',
+    name: 'Chillhop Radio',
+    url: 'https://www.youtube.com/watch?v=5yx6BWlEVcY',
+    title: 'Chillhop – jazzy & lofi hip hop beats (24/7 Live)',
+    channelId: 'UCOxqgCwgOqC2lMqC5PYz_Dg',
+    autoResolve: true,
+  },
+  {
+    id: 'stream-piano-focus',
+    name: 'Piano Focus Radio',
+    url: 'https://www.youtube.com/watch?v=w9S5ID3nfOc',
+    title: 'Beautiful Piano Music Radio – Studying & Focus (24/7 Live)',
+    channelId: 'UCjzHeG1KWoonmf9d5KBvSiw',
+    autoResolve: true,
+  },
+  {
+    id: 'stream-coffee-lofi',
+    name: 'Coffee Shop Radio',
+    url: 'https://www.youtube.com/watch?v=uWzSqdcfPZw',
+    title: 'STEEZYASFUCK – lofi hip hop radio (24/7 Live)',
+    channelId: 'UCsIg9WMfxjZZvwROleiVsQg',
+    autoResolve: true,
   },
 ];
+
+const resolvedStreamCache = new Map<string, string>();
+
+/**
+ * Resolve the current active live watch URL for a channel via /api/live-stream,
+ * falling back transparently to the preset's static live URL on local dev / offline / error.
+ */
+export const resolveLiveStreamUrl = async (preset: YouTubePreset): Promise<string> => {
+  if (!preset.autoResolve || !preset.channelId) return preset.url;
+  const cached = resolvedStreamCache.get(preset.id);
+  if (cached) return cached;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeout = controller ? window.setTimeout(() => controller.abort(), 3500) : null;
+
+  try {
+    const params = new URLSearchParams({ channel: preset.channelId });
+    if (preset.streamQuery) params.set('q', preset.streamQuery);
+    const res = await fetch(`/api/live-stream?${params.toString()}`, {
+      signal: controller?.signal,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.ok && typeof data.url === 'string' && isValidYouTubeUrl(data.url)) {
+        resolvedStreamCache.set(preset.id, data.url);
+        return data.url;
+      }
+    }
+  } catch {
+    // Fallback to static preset URL
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+
+  return preset.url;
+};
 
 export const isValidYouTubeUrl = (url: string): boolean => {
   if (!url) return false;

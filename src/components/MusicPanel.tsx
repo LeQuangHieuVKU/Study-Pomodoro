@@ -4,7 +4,9 @@ import {
   Disc,
   Play,
   Pause,
+  SkipBack,
   SkipForward,
+  ChevronDown,
   Volume2,
   VolumeX,
   Plus,
@@ -24,6 +26,9 @@ import { useSound } from '../context/SoundContext';
 import {
   YOUTUBE_URL_STORAGE_KEY,
   YOUTUBE_TITLE_STORAGE_KEY,
+  YOUTUBE_PRESETS,
+  resolveLiveStreamUrl,
+  type YouTubePreset,
 } from '../services/youtubeService';
 import {
   UserSavedLink,
@@ -50,6 +55,26 @@ export interface MusicPanelProps {
 }
 
 type Corner = 'bottom-left' | 'bottom-right' | 'top-right' | 'top-left';
+
+const LOFI_LIST_COLLAPSED_KEY = 'study_pomodoro_lofi_list_collapsed';
+const STREAMS_LIST_COLLAPSED_KEY = 'study_pomodoro_streams_list_collapsed';
+const LINKS_LIST_COLLAPSED_KEY = 'study_pomodoro_links_list_collapsed';
+
+const readExpandedState = (storageKey: string): boolean => {
+  try {
+    return localStorage.getItem(storageKey) !== '1';
+  } catch {
+    return true;
+  }
+};
+
+const writeExpandedState = (storageKey: string, expanded: boolean) => {
+  try {
+    localStorage.setItem(storageKey, expanded ? '0' : '1');
+  } catch {
+    // ignore storage errors
+  }
+};
 
 const CORNER_ORDER: Corner[] = [
   'bottom-left',
@@ -100,6 +125,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
   const [ytTitle, setYtTitle] = useState('');
   const [isYtPlaying, setIsYtPlaying] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
 
   // Active Popup Player State (Spotify, Apple Music, or YouTube)
   const [activePopup, setActivePopup] = useState<{
@@ -129,6 +155,41 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
     originY: 0,
     hasMoved: false,
   });
+
+  // Collapsible states for BẢN LOFI, TRỰC TIẾP (Stream), and LINK CỦA BẠN (persisted locally)
+  const [isLofiExpanded, setIsLofiExpanded] = useState<boolean>(() =>
+    readExpandedState(LOFI_LIST_COLLAPSED_KEY)
+  );
+  const [isStreamsExpanded, setIsStreamsExpanded] = useState<boolean>(() =>
+    readExpandedState(STREAMS_LIST_COLLAPSED_KEY)
+  );
+  const [isLinksExpanded, setIsLinksExpanded] = useState<boolean>(() =>
+    readExpandedState(LINKS_LIST_COLLAPSED_KEY)
+  );
+
+  const toggleLofiList = () => {
+    setIsLofiExpanded((prev) => {
+      const next = !prev;
+      writeExpandedState(LOFI_LIST_COLLAPSED_KEY, next);
+      return next;
+    });
+  };
+
+  const toggleStreamsList = () => {
+    setIsStreamsExpanded((prev) => {
+      const next = !prev;
+      writeExpandedState(STREAMS_LIST_COLLAPSED_KEY, next);
+      return next;
+    });
+  };
+
+  const toggleLinksList = () => {
+    setIsLinksExpanded((prev) => {
+      const next = !prev;
+      writeExpandedState(LINKS_LIST_COLLAPSED_KEY, next);
+      return next;
+    });
+  };
 
   // User Saved Links state (YouTube, Spotify, Apple Music)
   const [userLinks, setUserLinks] = useState<UserSavedLink[]>([]);
@@ -485,14 +546,89 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
     }
   };
 
+  // Play / Toggle a preset live Stream (auto-resolves channel live URL, single audio source)
+  const handlePlayStream = async (preset: YouTubePreset) => {
+    const isSameStream = activeStreamId === preset.id || ytActiveUrl === preset.url;
+    if (isSameStream && ytActiveUrl) {
+      const nextState = !isYtPlaying;
+      setIsYtPlaying(nextState);
+      if (nextState) {
+        if (isPlaying) await togglePlayPause();
+        if (activePopup && activePopup.provider !== 'youtube') setActivePopup(null);
+      }
+      return;
+    }
+
+    if (isPlaying) {
+      await togglePlayPause();
+    }
+    const streamUrl = await resolveLiveStreamUrl(preset);
+
+    if (activePopup && activePopup.provider !== 'youtube') {
+      setActivePopup(null);
+    } else if (activePopup && activePopup.provider === 'youtube') {
+      setActivePopup({
+        url: streamUrl,
+        title: preset.name,
+        provider: 'youtube',
+        embedUrl: streamUrl,
+      });
+    }
+
+    setActiveStreamId(preset.id);
+    setYtActiveUrl(streamUrl);
+    setYtTitle(preset.name);
+    setIsYtPlaying(true);
+    setYtError(null);
+    Preferences.set({ key: YOUTUBE_URL_STORAGE_KEY, value: streamUrl }).catch(console.error);
+    Preferences.set({ key: YOUTUBE_TITLE_STORAGE_KEY, value: preset.name }).catch(console.error);
+  };
+
+  // Open draggable popup player for a preset Stream
+  const handleOpenStreamPopup = async (preset: YouTubePreset) => {
+    if (isPlaying) {
+      await togglePlayPause();
+    }
+    const streamUrl = await resolveLiveStreamUrl(preset);
+    setActiveStreamId(preset.id);
+    setYtActiveUrl(streamUrl);
+    setYtTitle(preset.name);
+    setIsYtPlaying(true);
+    setYtError(null);
+    setActivePopup({
+      url: streamUrl,
+      title: preset.name,
+      provider: 'youtube',
+      embedUrl: streamUrl,
+    });
+    Preferences.set({ key: YOUTUBE_URL_STORAGE_KEY, value: streamUrl }).catch(console.error);
+    Preferences.set({ key: YOUTUBE_TITLE_STORAGE_KEY, value: preset.name }).catch(console.error);
+  };
+
+  // Fallback to opening YouTube externally when in-app player cannot play a stream/video
+  const handleYouTubePlaybackError = (url: string) => {
+    setIsYtPlaying(false);
+    const errText =
+      language === 'vi'
+        ? 'Không phát được trong app — đang mở YouTube'
+        : 'Cannot play in app — opening YouTube';
+    setYtError(errText);
+    showToast(errText);
+    if (url) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   // Play / Toggle a User Saved Link
   const handlePlayUserLink = async (link: UserSavedLink) => {
+    setActiveStreamId(null);
     if (link.provider === 'youtube') {
       if (ytActiveUrl === link.url) {
         const nextState = !isYtPlaying;
         setIsYtPlaying(nextState);
-        if (nextState && isPlaying) {
-          await togglePlayPause();
+        if (nextState) {
+          if (isPlaying) await togglePlayPause();
+          if (activePopup && activePopup.url !== link.url) setActivePopup(null);
         }
       } else {
         setYtActiveUrl(link.url);
@@ -501,6 +637,9 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
         setYtError(null);
         if (isPlaying) {
           await togglePlayPause();
+        }
+        if (activePopup && activePopup.url !== link.url) {
+          setActivePopup(null);
         }
         Preferences.set({ key: YOUTUBE_URL_STORAGE_KEY, value: link.url }).catch(console.error);
         Preferences.set({ key: YOUTUBE_TITLE_STORAGE_KEY, value: link.title }).catch(console.error);
@@ -583,6 +722,10 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
       setUserLinks(updated);
       await saveUserSavedLinks(updated);
       setLinkInput('');
+      if (!isLinksExpanded) {
+        setIsLinksExpanded(true);
+        writeExpandedState(LINKS_LIST_COLLAPSED_KEY, true);
+      }
 
       // Auto-start or open popup
       if (parsed.provider === 'youtube') {
@@ -607,6 +750,45 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
       showToast(fetchErr);
     } finally {
       setIsAddingLink(false);
+    }
+  };
+
+  // Previous Track Handler (cycles through all playable Lofi tracks & saved YouTube links)
+  const handlePrevTrack = async () => {
+    const playable = tracks.filter((t) => !t.isComingSoon && t.url);
+    if (playable.length === 0) return;
+
+    if (isYtPlaying) {
+      const ytLinks = userLinks.filter((l) => l.provider === 'youtube');
+      const curYtIdx = ytLinks.findIndex((l) => l.url === ytActiveUrl);
+      if (curYtIdx > 0) {
+        const prevLink = ytLinks[curYtIdx - 1];
+        setYtActiveUrl(prevLink.url);
+        setYtTitle(prevLink.title);
+        setIsYtPlaying(true);
+        return;
+      }
+      setIsYtPlaying(false);
+      await selectTrack(playable[playable.length - 1]);
+      return;
+    }
+
+    const curIdx = playable.findIndex((t) => t.id === currentTrack.id);
+    if (curIdx <= 0) {
+      const ytLinks = userLinks.filter((l) => l.provider === 'youtube');
+      if (ytLinks.length > 0) {
+        if (isPlaying) {
+          await togglePlayPause();
+        }
+        const lastYt = ytLinks[ytLinks.length - 1];
+        setYtActiveUrl(lastYt.url);
+        setYtTitle(lastYt.title);
+        setIsYtPlaying(true);
+        return;
+      }
+      await selectTrack(playable[playable.length - 1]);
+    } else {
+      await selectTrack(playable[curIdx - 1]);
     }
   };
 
@@ -653,6 +835,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
   // Select Lofi Track
   const handleSelectLofiTrack = async (track: LofiTrack) => {
     if (track.isComingSoon) return;
+    setActiveStreamId(null);
     if (isYtPlaying) {
       setIsYtPlaying(false);
     }
@@ -695,12 +878,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
               onPause={() => setIsYtPlaying(false)}
               onError={(err) => {
                 console.warn('ReactPlayer error:', err);
-                setIsYtPlaying(false);
-                setYtError(
-                  language === 'vi'
-                    ? 'Không thể phát audio này'
-                    : 'Cannot play this audio'
-                );
+                handleYouTubePlaybackError(ytActiveUrl);
               }}
               onEnded={() => {
                 handleNextTrack();
@@ -806,11 +984,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                     playsInline
                     onPlay={() => setIsYtPlaying(true)}
                     onPause={() => setIsYtPlaying(false)}
-                    onError={() =>
-                      setYtError(
-                        language === 'vi' ? 'Không thể phát video này' : 'Cannot play this video'
-                      )
-                    }
+                    onError={() => handleYouTubePlaybackError(activePopup.url)}
                     style={{
                       borderRadius: 12,
                       overflow: 'hidden',
@@ -900,6 +1074,17 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                   </span>
 
                   <div className="music-mini-controls-group">
+                    {/* Previous track */}
+                    <button
+                      type="button"
+                      className="music-mini-control-btn next-btn"
+                      onClick={handlePrevTrack}
+                      title={language === 'vi' ? 'Bài trước' : 'Previous track'}
+                      aria-label="Previous track"
+                    >
+                      <SkipBack size={13} fill="currentColor" />
+                    </button>
+
                     {/* Play / Pause */}
                     <button
                       type="button"
@@ -933,163 +1118,287 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                 </div>
               )}
 
-              {/* 1. Danh sách BẢN LOFI (8 bài như hiện tại, play trong app) */}
+              {/* 1. Danh sách BẢN LOFI (có thể thu gọn / mở rộng) */}
               <div className="music-section-block">
-                <div className="music-subheading">
-                  {language === 'vi' ? 'BẢN LOFI' : 'LOFI TRACKS'}
-                </div>
+                <button
+                  type="button"
+                  className={`music-subheading music-subheading-toggle ${isLofiExpanded ? 'is-open' : 'is-collapsed'}`}
+                  onClick={toggleLofiList}
+                  aria-expanded={isLofiExpanded}
+                  aria-controls="music-lofi-track-list"
+                >
+                  <span className="music-subheading-left">
+                    <span>{language === 'vi' ? 'BẢN LOFI' : 'LOFI TRACKS'}</span>
+                    <span className="music-count-pill">{tracks.length}</span>
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={`music-subheading-chevron ${isLofiExpanded ? 'is-open' : ''}`}
+                  />
+                </button>
 
-                <div className="music-tracks-compact-list">
-                  {tracks.map((track, idx) => {
-                    const isSelected = currentTrack?.id === track.id && !track.isComingSoon;
-                    const isTrackPlaying = isSelected && isPlaying && !isYouTubeActive && !activePopup;
-                    const trackNumber = idx + 1;
+                {isLofiExpanded && (
+                  <div id="music-lofi-track-list" className="music-tracks-compact-list">
+                    {tracks.map((track, idx) => {
+                      const isSelected = currentTrack?.id === track.id && !track.isComingSoon;
+                      const isTrackPlaying = isSelected && isPlaying && !isYouTubeActive && !activePopup;
+                      const trackNumber = idx + 1;
 
-                    return (
-                      <button
-                        type="button"
-                        key={track.id}
-                        className={`music-track-row is-clickable ${isSelected ? 'is-active' : ''}`}
-                        onClick={() => handleSelectLofiTrack(track)}
-                      >
-                        <div className="track-left">
-                          <span className="track-index">{trackNumber}</span>
-                          <span className="track-name">{track.title}</span>
-                        </div>
+                      return (
+                        <button
+                          type="button"
+                          key={track.id}
+                          className={`music-track-row is-clickable ${isSelected ? 'is-active' : ''}`}
+                          onClick={() => handleSelectLofiTrack(track)}
+                        >
+                          <div className="track-left">
+                            <span className="track-index">{trackNumber}</span>
+                            <span className="track-name">{track.title}</span>
+                          </div>
 
-                        <div className="track-right">
-                          {isTrackPlaying ? (
-                            <div className="music-wave-indicator" title={language === 'vi' ? 'Đang phát' : 'Playing'}>
-                              <span className="wave-bar bar-1" />
-                              <span className="wave-bar bar-2" />
-                              <span className="wave-bar bar-3" />
-                            </div>
-                          ) : isSelected ? (
-                            <span className="track-active-dot" />
-                          ) : null}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                          <div className="track-right">
+                            {isTrackPlaying ? (
+                              <div className="music-wave-indicator" title={language === 'vi' ? 'Đang phát' : 'Playing'}>
+                                <span className="wave-bar bar-1" />
+                                <span className="wave-bar bar-2" />
+                                <span className="wave-bar bar-3" />
+                              </div>
+                            ) : isSelected ? (
+                              <span className="track-active-dot" />
+                            ) : null}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              {/* 2. Section YOUR LINKS (Link của bạn) */}
+              {/* 2. Section STREAM / TRỰC TIẾP (Preset YouTube live/study radio, thu gọn được) */}
               <div className="music-section-block">
-                <div className="music-section-header-row">
-                  <div className="music-subheading">
-                    {language === 'vi' ? 'LINK CỦA BẠN' : 'YOUR LINKS'}
-                    {userLinks.length > 0 && (
-                      <span className="music-count-pill">{userLinks.length}</span>
-                    )}
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  className={`music-subheading music-subheading-toggle ${isStreamsExpanded ? 'is-open' : 'is-collapsed'}`}
+                  onClick={toggleStreamsList}
+                  aria-expanded={isStreamsExpanded}
+                  aria-controls="music-streams-list"
+                >
+                  <span className="music-subheading-left">
+                    <span>{language === 'vi' ? 'TRỰC TIẾP' : 'STREAM'}</span>
+                    <span className="music-count-pill">{YOUTUBE_PRESETS.length}</span>
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={`music-subheading-chevron ${isStreamsExpanded ? 'is-open' : ''}`}
+                  />
+                </button>
 
-                {/* Danh sách link user đã lưu */}
-                {userLinks.length === 0 ? (
-                  <div className="music-empty-links">
-                    <LinkIcon size={14} className="empty-icon" />
-                    <span>
-                      {language === 'vi'
-                        ? 'Chưa có link — dán YouTube, Spotify hoặc Apple Music bên dưới'
-                        : 'No links yet — paste YouTube, Spotify or Apple Music below'}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="music-user-links-list">
-                    {userLinks.map((link) => {
-                      const isThisYtPlaying =
-                        link.provider === 'youtube' && ytActiveUrl === link.url && isYtPlaying;
-                      const isThisYtActive =
-                        link.provider === 'youtube' && ytActiveUrl === link.url;
-                      const isThisPopupActive =
-                        activePopup && activePopup.url === link.url;
-                      const isItemActive = isThisYtActive || isThisPopupActive;
-                      const isAudioPlaying = isThisYtPlaying || isThisPopupActive;
+                {isStreamsExpanded && (
+                  <div id="music-streams-list" className="music-streams-list">
+                    {YOUTUBE_PRESETS.map((preset) => {
+                      const isStreamActive =
+                        activeStreamId === preset.id ||
+                        ytActiveUrl === preset.url ||
+                        activePopup?.url === preset.url;
+                      const isStreamPlaying = isStreamActive && isYtPlaying;
 
                       return (
                         <div
-                          key={link.id}
-                          className={`music-user-link-item ${isItemActive ? 'is-active' : ''}`}
-                          onClick={() => handlePlayUserLink(link)}
+                          key={preset.id}
+                          className={`music-stream-row ${isStreamActive ? 'is-active' : ''}`}
+                          onClick={() => handlePlayStream(preset)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handlePlayStream(preset);
+                            }
+                          }}
                         >
-                          {/* Play / Action Button on the left */}
                           <button
                             type="button"
-                            className={`user-link-play-btn ${link.provider} ${isAudioPlaying ? 'is-playing' : ''}`}
+                            className={`user-link-play-btn stream-play-btn ${isStreamPlaying ? 'is-playing' : ''}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              handlePlayUserLink(link);
+                              handlePlayStream(preset);
                             }}
                             title={
-                              isAudioPlaying
+                              isStreamPlaying
                                 ? language === 'vi' ? 'Tạm dừng' : 'Pause'
                                 : language === 'vi' ? 'Phát' : 'Play'
                             }
-                            aria-label={isAudioPlaying ? 'Pause' : 'Play'}
+                            aria-label={isStreamPlaying ? `Pause ${preset.name}` : `Play ${preset.name}`}
                           >
-                            {isAudioPlaying ? (
+                            {isStreamPlaying ? (
                               <Pause size={12} fill="currentColor" />
                             ) : (
                               <Play size={12} fill="currentColor" className="ml-0.5" />
                             )}
                           </button>
 
-                          {/* Link Info with Icon + Title + Secondary Label */}
-                          <div className="user-link-info">
-                            <div className="user-link-title-row">
-                              <span className="user-link-title" title={link.title}>
-                                {link.title}
-                              </span>
-                              {isAudioPlaying && (
-                                <div className="music-wave-indicator mini" title="Playing">
-                                  <span className="wave-bar bar-1" />
-                                  <span className="wave-bar bar-2" />
-                                  <span className="wave-bar bar-3" />
-                                </div>
-                              )}
-                            </div>
-                            <div className="user-link-meta">
-                              {link.provider === 'youtube' && <YouTubeIcon size={12} />}
-                              {link.provider === 'spotify' && <SpotifyIcon size={12} />}
-                              {link.provider === 'appleMusic' && <AppleMusicIcon size={12} />}
-                              <span className={`user-link-type-tag ${link.provider}`}>
-                                {getSecondaryBadge(link)}
-                              </span>
-                            </div>
+                          <div className="stream-row-info">
+                            <span className="stream-row-title" title={preset.title}>
+                              {preset.name}
+                            </span>
+                            {isStreamPlaying && (
+                              <div className="music-wave-indicator mini" title={language === 'vi' ? 'Đang phát' : 'Playing'}>
+                                <span className="wave-bar bar-1" />
+                                <span className="wave-bar bar-2" />
+                                <span className="wave-bar bar-3" />
+                              </div>
+                            )}
                           </div>
 
-                          {/* Action Buttons: Mở popup (bên trái) + Xóa (bên phải), ẩn mặc định, hiện khi hover */}
-                          <div className="user-link-actions" onClick={(e) => e.stopPropagation()}>
-                            {/* Nút mở popup player */}
-                            <button
-                              type="button"
-                              className="user-link-action-btn popup-btn"
-                              onClick={() => handleOpenPopup(link)}
-                              title={language === 'vi' ? 'Mở popup player' : 'Open popup player'}
-                              aria-label="Open popup player"
-                            >
-                              <PictureInPicture2 size={13} />
-                            </button>
-
-                            {/* Nút xóa */}
-                            <button
-                              type="button"
-                              className="user-link-action-btn delete-btn"
-                              onClick={(e) => handleDeleteUserLink(link.id, e)}
-                              title={language === 'vi' ? 'Xóa link' : 'Delete link'}
-                              aria-label="Delete"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            className="stream-popup-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenStreamPopup(preset);
+                            }}
+                            title={language === 'vi' ? 'Mở popup player' : 'Open popup player'}
+                            aria-label={`Open ${preset.name} in popup player`}
+                          >
+                            <PictureInPicture2 size={13} />
+                          </button>
                         </div>
                       );
                     })}
                   </div>
                 )}
+              </div>
 
-                {/* Ô dán link + Nút thêm */}
+              {/* 3. Section YOUR LINKS (Link của bạn — thu gọn được danh sách link đã lưu) */}
+              <div className="music-section-block">
+                <button
+                  type="button"
+                  className={`music-subheading music-subheading-toggle ${isLinksExpanded ? 'is-open' : 'is-collapsed'}`}
+                  onClick={toggleLinksList}
+                  aria-expanded={isLinksExpanded}
+                  aria-controls="music-user-links-content"
+                >
+                  <span className="music-subheading-left">
+                    <span>{language === 'vi' ? 'LINK CỦA BẠN' : 'YOUR LINKS'}</span>
+                    {userLinks.length > 0 && (
+                      <span className="music-count-pill">{userLinks.length}</span>
+                    )}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={`music-subheading-chevron ${isLinksExpanded ? 'is-open' : ''}`}
+                  />
+                </button>
+
+                {/* Danh sách link user đã lưu (thu gọn khi đóng) */}
+                {isLinksExpanded && (
+                  <div id="music-user-links-content">
+                    {userLinks.length === 0 ? (
+                      <div className="music-empty-links">
+                        <LinkIcon size={14} className="empty-icon" />
+                        <span>
+                          {language === 'vi'
+                            ? 'Chưa có link — dán YouTube, Spotify hoặc Apple Music bên dưới'
+                            : 'No links yet — paste YouTube, Spotify or Apple Music below'}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="music-user-links-list">
+                        {userLinks.map((link) => {
+                          const isThisYtPlaying =
+                            link.provider === 'youtube' && ytActiveUrl === link.url && isYtPlaying;
+                          const isThisYtActive =
+                            link.provider === 'youtube' && ytActiveUrl === link.url;
+                          const isThisPopupActive =
+                            activePopup && activePopup.url === link.url;
+                          const isItemActive = isThisYtActive || isThisPopupActive;
+                          const isAudioPlaying = isThisYtPlaying || isThisPopupActive;
+
+                          return (
+                            <div
+                              key={link.id}
+                              className={`music-user-link-item ${isItemActive ? 'is-active' : ''}`}
+                              onClick={() => handlePlayUserLink(link)}
+                            >
+                              {/* Play / Action Button on the left */}
+                              <button
+                                type="button"
+                                className={`user-link-play-btn ${link.provider} ${isAudioPlaying ? 'is-playing' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handlePlayUserLink(link);
+                                }}
+                                title={
+                                  isAudioPlaying
+                                    ? language === 'vi' ? 'Tạm dừng' : 'Pause'
+                                    : language === 'vi' ? 'Phát' : 'Play'
+                                }
+                                aria-label={isAudioPlaying ? 'Pause' : 'Play'}
+                              >
+                                {isAudioPlaying ? (
+                                  <Pause size={12} fill="currentColor" />
+                                ) : (
+                                  <Play size={12} fill="currentColor" className="ml-0.5" />
+                                )}
+                              </button>
+
+                              {/* Link Info with Icon + Title + Secondary Label */}
+                              <div className="user-link-info">
+                                <div className="user-link-title-row">
+                                  <span className="user-link-title" title={link.title}>
+                                    {link.title}
+                                  </span>
+                                  {isAudioPlaying && (
+                                    <div className="music-wave-indicator mini" title="Playing">
+                                      <span className="wave-bar bar-1" />
+                                      <span className="wave-bar bar-2" />
+                                      <span className="wave-bar bar-3" />
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="user-link-meta">
+                                  {link.provider === 'youtube' && <YouTubeIcon size={12} />}
+                                  {link.provider === 'spotify' && <SpotifyIcon size={12} />}
+                                  {link.provider === 'appleMusic' && <AppleMusicIcon size={12} />}
+                                  <span className={`user-link-type-tag ${link.provider}`}>
+                                    {getSecondaryBadge(link)}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Action Buttons: Mở popup (bên trái) + Xóa (bên phải), ẩn mặc định, hiện khi hover */}
+                              <div className="user-link-actions" onClick={(e) => e.stopPropagation()}>
+                                {/* Nút mở popup player */}
+                                <button
+                                  type="button"
+                                  className="user-link-action-btn popup-btn"
+                                  onClick={() => handleOpenPopup(link)}
+                                  title={language === 'vi' ? 'Mở popup player' : 'Open popup player'}
+                                  aria-label="Open popup player"
+                                >
+                                  <PictureInPicture2 size={13} />
+                                </button>
+
+                                {/* Nút xóa */}
+                                <button
+                                  type="button"
+                                  className="user-link-action-btn delete-btn"
+                                  onClick={(e) => handleDeleteUserLink(link.id, e)}
+                                  title={language === 'vi' ? 'Xóa link' : 'Delete link'}
+                                  aria-label="Delete"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Ô dán link + Nút thêm (luôn giữ sẵn để dán nhanh) */}
                 <form className="music-add-link-bar" onSubmit={handleAddUserLink}>
                   <div className="add-link-input-wrap">
                     <input
