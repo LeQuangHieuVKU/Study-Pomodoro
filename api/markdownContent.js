@@ -27,7 +27,7 @@ StudyPomodoro (https://studypomodoro.id.vn/) is a free, aesthetic, privacy-first
 
 ## Navigation & Trust Anchors
 
-- [Pomodoro Timer](https://studypomodoro.id.vn/timer): Launch interactive focus clock
+- [Pomodoro Timer](https://studypomodoro.id.vn/): Launch interactive focus clock
 - [About StudyPomodoro](https://studypomodoro.id.vn/about): Methodology, features & PWA install guide
 - [Contact Support](https://studypomodoro.id.vn/contact): Support email, developer credentials, and physical address
 - [Privacy Policy](https://studypomodoro.id.vn/privacy): Zero-telemetry, local-first storage commitment
@@ -52,7 +52,7 @@ StudyPomodoro is engineered as an installable standalone PWA:
 
 ## Trust & Ownership Links
 
-- [Timer](https://studypomodoro.id.vn/timer)
+- [Timer](https://studypomodoro.id.vn/)
 - [Contact Support](https://studypomodoro.id.vn/contact)
 - [Privacy Policy](https://studypomodoro.id.vn/privacy)
 - [Agent Instructions](https://studypomodoro.id.vn/llms.txt)

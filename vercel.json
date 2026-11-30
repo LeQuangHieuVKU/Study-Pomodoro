@@ -20,6 +20,18 @@
       ]
     }
   ],
+  "redirects": [
+    {
+      "source": "/timer",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/(about|contact|privacy)/",
+      "destination": "/$1",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",
@@ -33,8 +45,16 @@
       "destination": "/api/handler?path=/$1"
     },
     {
-      "source": "/(timer|about|contact|privacy)",
-      "destination": "/index.html"
+      "source": "/about",
+      "destination": "/about.html"
+    },
+    {
+      "source": "/contact",
+      "destination": "/contact.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/privacy.html"
     },
     {
       "source": "/((?!assets|audio|backgrounds|api|.*\\..*).*)",

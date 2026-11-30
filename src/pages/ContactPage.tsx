@@ -51,7 +51,7 @@ export const ContactPage: React.FC = () => {
   const [message, setMessage] = useState('');
 
   const handleBack = () => {
-    router.push('/timer', 'back', 'replace');
+    router.push('/', 'back', 'replace');
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -266,7 +266,7 @@ export const ContactPage: React.FC = () => {
 
           {/* Navigation Links Footer */}
           <footer style={{ marginTop: 40, paddingTop: 24, borderTop: '1px solid var(--border-subtle, rgba(255,255,255,0.08))', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 20, fontSize: '0.85rem', color: 'var(--text-muted, #94a3b8)' }}>
-            <a href="/timer" style={{ color: 'inherit', textDecoration: 'none' }}>{language === 'vi' ? 'Đồng hồ' : 'Timer'}</a>
+            <a href="/" style={{ color: 'inherit', textDecoration: 'none' }}>{language === 'vi' ? 'Đồng hồ' : 'Timer'}</a>
             <span>•</span>
             <a href="/about" style={{ color: 'inherit', textDecoration: 'none' }}>{language === 'vi' ? 'Giới thiệu' : 'About'}</a>
             <span>•</span>

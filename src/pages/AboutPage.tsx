@@ -391,12 +391,12 @@ export const AboutPage: React.FC = () => {
   };
 
   const handleStartFocus = () => {
-    router.push('/timer', 'root', 'replace');
+    router.push('/', 'root', 'replace');
   };
 
   const handleBack = () => {
     // Navigate reliably to Timer page with back animation
-    router.push('/timer', 'back', 'replace');
+    router.push('/', 'back', 'replace');
   };
 
   const handleContentScroll = (e: CustomEvent) => {
@@ -1086,7 +1086,7 @@ export const AboutPage: React.FC = () => {
           {/* Minimalist Tech Footer with Trust Anchors */}
           <footer className="about-app-footer">
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 16, marginBottom: 12, fontSize: '0.85rem' }}>
-              <a href="/timer" onClick={(e) => { e.preventDefault(); router.push('/timer', 'root'); }} style={{ color: 'var(--text-muted, #94a3b8)', textDecoration: 'none' }}>
+              <a href="/" onClick={(e) => { e.preventDefault(); router.push('/', 'root'); }} style={{ color: 'var(--text-muted, #94a3b8)', textDecoration: 'none' }}>
                 {language === 'vi' ? 'Đồng hồ Pomodoro' : 'Pomodoro Timer'}
               </a>
               <span>•</span>

@@ -48,13 +48,26 @@ export const useSEO = ({ page }: SEOProps) => {
 
     if (title && typeof document !== 'undefined') {
       document.title = title;
+      document.querySelector('meta[property="og:title"]')?.setAttribute('content', title);
+      document.querySelector('meta[name="twitter:title"]')?.setAttribute('content', title);
     }
 
     if (description && typeof document !== 'undefined') {
-      const metaDesc = document.querySelector('meta[name="description"]');
-      if (metaDesc) {
-        metaDesc.setAttribute('content', description);
-      }
+      document.querySelector('meta[name="description"]')?.setAttribute('content', description);
+      document.querySelector('meta[property="og:description"]')?.setAttribute('content', description);
+      document.querySelector('meta[name="twitter:description"]')?.setAttribute('content', description);
+    }
+
+    if (typeof document !== 'undefined') {
+      const canonicalUrl =
+        page === 'timer'
+          ? 'https://studypomodoro.id.vn/'
+          : `https://studypomodoro.id.vn/${page}`;
+      document.querySelector('link[rel="canonical"]')?.setAttribute('href', canonicalUrl);
+      document.querySelector('meta[property="og:url"]')?.setAttribute('content', canonicalUrl);
+      document.querySelectorAll('link[rel="alternate"][hreflang]').forEach((el) => {
+        el.setAttribute('href', canonicalUrl);
+      });
     }
   }, [page, language]);
 };
